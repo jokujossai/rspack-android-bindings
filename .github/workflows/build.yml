@@ -38,10 +38,20 @@ jobs:
         
     - name: Setup Android NDK
       id: setup-ndk
+      if: runner.arch != 'ARM64'
       uses: nttld/setup-ndk@v1
       with:
         ndk-version: r25c
         add-to-path: false
+
+    # setup-ndk refuses a linux-arm64 host; only the NDK's sysroot and clang runtime are used there.
+    - name: Download Android NDK (ARM host)
+      id: ndk-arm
+      if: runner.arch == 'ARM64'
+      run: |
+        curl -fsSLo "$RUNNER_TEMP/ndk.zip" https://dl.google.com/android/repository/android-ndk-r25c-linux.zip
+        unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+        echo "ndk-path=$RUNNER_TEMP/android-ndk-r25c" >> $GITHUB_OUTPUT
 
     - name: Clone Rspack repository
       run: |
@@ -91,7 +101,7 @@ jobs:
 
     - name: Setup environment variables
       run: |
-        NDK="${{ steps.setup-ndk.outputs.ndk-path }}"
+        NDK="${{ steps.setup-ndk.outputs.ndk-path || steps.ndk-arm.outputs.ndk-path }}"
         PREBUILT="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
         echo "ANDROID_NDK_HOME=$NDK" >> $GITHUB_ENV
         echo "ANDROID_NDK_ROOT=$NDK" >> $GITHUB_ENV
