@@ -19,8 +19,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-26.04
-    
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -81,19 +85,36 @@ jobs:
       uses: actions/cache@v6
       with:
         path: rspack-source/target
-        key: cargo-android-${{ steps.rspack_version.outputs.version }}
+        key: cargo-android-${{ runner.arch }}-${{ steps.rspack_version.outputs.version }}
         restore-keys: |
-          cargo-android-
+          cargo-android-${{ runner.arch }}-
 
     - name: Setup environment variables
       run: |
-        echo "ANDROID_NDK_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> $GITHUB_ENV
-        echo "ANDROID_NDK_ROOT=${{ steps.setup-ndk.outputs.ndk-path }}" >> $GITHUB_ENV
-        echo "ANDROID_NDK_LATEST_HOME=${{ steps.setup-ndk.outputs.ndk-path }}" >> $GITHUB_ENV
-        echo "CC_aarch64_linux_android=${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang" >> $GITHUB_ENV
-        echo "CXX_aarch64_linux_android=${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++" >> $GITHUB_ENV
-        echo "AR_aarch64_linux_android=${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> $GITHUB_ENV
-        echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang" >> $GITHUB_ENV
+        NDK="${{ steps.setup-ndk.outputs.ndk-path }}"
+        PREBUILT="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+        echo "ANDROID_NDK_HOME=$NDK" >> $GITHUB_ENV
+        echo "ANDROID_NDK_ROOT=$NDK" >> $GITHUB_ENV
+        echo "ANDROID_NDK_LATEST_HOME=$NDK" >> $GITHUB_ENV
+        if [ "$RUNNER_ARCH" = "ARM64" ]; then
+          # The NDK ships x86_64 host binaries only: use the runner's clang and lld
+          # with the NDK's sysroot and clang runtime.
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm
+          RESOURCE_DIR=$(ls -d "$PREBUILT"/lib64/clang/* | head -1)
+          for tool in clang clang++; do
+            printf '#!/bin/sh\nexec %s --target=aarch64-linux-android21 --sysroot=%s -resource-dir=%s -fuse-ld=lld "$@"\n' \
+              "$tool" "$PREBUILT/sysroot" "$RESOURCE_DIR" > "$RUNNER_TEMP/android-$tool"
+            chmod +x "$RUNNER_TEMP/android-$tool"
+          done
+          CC="$RUNNER_TEMP/android-clang"; CXX="$RUNNER_TEMP/android-clang++"; AR=$(command -v llvm-ar)
+        else
+          CC="$PREBUILT/bin/aarch64-linux-android21-clang"; CXX="$CC++"; AR="$PREBUILT/bin/llvm-ar"
+        fi
+        echo "CC_aarch64_linux_android=$CC" >> $GITHUB_ENV
+        echo "CXX_aarch64_linux_android=$CXX" >> $GITHUB_ENV
+        echo "AR_aarch64_linux_android=$AR" >> $GITHUB_ENV
+        echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC" >> $GITHUB_ENV
+        echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_AR=$AR" >> $GITHUB_ENV
         echo "CARGO_BUILD_JOBS=8" >> $GITHUB_ENV
         
     - name: Debug environment
@@ -109,18 +130,13 @@ jobs:
         mkdir -p ~/.cargo
         cat > ~/.cargo/config.toml << EOF
         [target.aarch64-linux-android]
-        linker = "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
-        ar = "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-        
+        linker = "${CC_aarch64_linux_android}"
+        ar = "${AR_aarch64_linux_android}"
+
         [build]
         jobs = 8
         EOF
-        
-        # Also export as regular environment variables for the build
-        export CC_aarch64_linux_android="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
-        export CXX_aarch64_linux_android="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++"
-        export AR_aarch64_linux_android="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-        
+
     - name: Modify Rspack for Android target
       run: |
         cd rspack-source
@@ -139,11 +155,7 @@ jobs:
         export RUST_TARGET=aarch64-linux-android
         export NAPI_TARGET=aarch64-linux-android
         export ANDROID_NDK_LATEST_HOME=$ANDROID_NDK_HOME
-        export CC_aarch64_linux_android="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
-        export CXX_aarch64_linux_android="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++"
-        export AR_aarch64_linux_android="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-        export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
-        
+
         # Debug: show that variables are set correctly
         echo "CC_aarch64_linux_android=$CC_aarch64_linux_android"
         
@@ -171,7 +183,7 @@ jobs:
     - name: Upload artifact
       uses: actions/upload-artifact@v7
       with:
-        name: rspack-android-arm64-binding
+        name: rspack-android-arm64-binding${{ runner.arch == 'ARM64' && '-armhost' || '' }}
         path: rspack.android-arm64.node
         if-no-files-found: error
         
@@ -185,7 +197,7 @@ jobs:
     - name: Upload release info
       uses: actions/upload-artifact@v7
       with:
-        name: build-info
+        name: build-info${{ runner.arch == 'ARM64' && '-armhost' || '' }}
         path: release_info.txt
 
   publish:
