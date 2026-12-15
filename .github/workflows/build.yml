@@ -108,12 +108,16 @@ jobs:
         echo "ANDROID_NDK_LATEST_HOME=$NDK" >> $GITHUB_ENV
         if [ "$RUNNER_ARCH" = "ARM64" ]; then
           # The NDK ships x86_64 host binaries only: use the runner's clang and lld
-          # with the NDK's sysroot and clang runtime.
+          # with the NDK's sysroot. Headers must come from the runner's clang; only
+          # the Android runtime libraries (builtins, libunwind) come from the NDK.
           sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm
-          RESOURCE_DIR=$(ls -d "$PREBUILT"/lib64/clang/* | head -1)
+          RESOURCE_DIR="$RUNNER_TEMP/clang-resource"
+          cp -r "$(clang -print-resource-dir)" "$RESOURCE_DIR"
+          mkdir -p "$RESOURCE_DIR/lib"
+          cp -r "$(ls -d "$PREBUILT"/lib64/clang/* | head -1)/lib/linux" "$RESOURCE_DIR/lib/"
           for tool in clang clang++; do
-            printf '#!/bin/sh\nexec %s --target=aarch64-linux-android21 --sysroot=%s -resource-dir=%s -fuse-ld=lld "$@"\n' \
-              "$tool" "$PREBUILT/sysroot" "$RESOURCE_DIR" > "$RUNNER_TEMP/android-$tool"
+            printf '#!/bin/sh\nexec %s --target=aarch64-linux-android21 --sysroot=%s -resource-dir=%s -L%s -fuse-ld=lld "$@"\n' \
+              "$tool" "$PREBUILT/sysroot" "$RESOURCE_DIR" "$RESOURCE_DIR/lib/linux/aarch64" > "$RUNNER_TEMP/android-$tool"
             chmod +x "$RUNNER_TEMP/android-$tool"
           done
           CC="$RUNNER_TEMP/android-clang"; CXX="$RUNNER_TEMP/android-clang++"; AR=$(command -v llvm-ar)
