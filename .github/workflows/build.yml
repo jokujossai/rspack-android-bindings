@@ -213,7 +213,7 @@ jobs:
     - name: Check if tag exists
       id: check_tag
       run: |
-        if git ls-remote --tags origin | grep -q "refs/tags/v${{ steps.get_version.outputs.version }}$"; then
+        if git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.get_version.outputs.version }}" > /dev/null; then
           echo "exists=true" >> $GITHUB_OUTPUT
         else
           echo "exists=false" >> $GITHUB_OUTPUT
@@ -221,20 +221,23 @@ jobs:
 
     - name: Publish release
       if: steps.check_tag.outputs.exists == 'false' || inputs.publish == true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: v${{ steps.get_version.outputs.version }}
       run: |
-        # Configure git
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        
-        # Create and checkout version branch
-        git checkout -b "v${{ steps.get_version.outputs.version }}"
-        
-        # Add the built binary
-        git add rspack.android-arm64.node
-        
-        # Commit the binary
-        git commit -m "release: add rspack.android-arm64.node for v${{ steps.get_version.outputs.version }}"
-        
-        # Create and push tag (force to override existing)
-        git tag -f "v${{ steps.get_version.outputs.version }}"
-        git push -f origin "refs/tags/v${{ steps.get_version.outputs.version }}"
+        # Checksum file is verified by postinstall.mjs
+        sha256sum rspack.android-arm64.node > rspack.android-arm64.node.sha256
+        cat rspack.android-arm64.node.sha256
+
+        # Forced republish: remove existing release and tag so the tag points at this commit
+        if [ "${{ steps.check_tag.outputs.exists }}" = "true" ]; then
+          gh release delete "$TAG" --yes --cleanup-tag || git push --delete origin "refs/tags/$TAG" || true
+        fi
+
+        # The tag is created on the current commit; the binary is only a release asset
+        gh release create "$TAG" \
+          --target "$GITHUB_SHA" \
+          --title "$TAG" \
+          --notes "Rspack $TAG native binding for Android ARM64 (aarch64-linux-android, NDK r25c, API 21)." \
+          rspack.android-arm64.node \
+          rspack.android-arm64.node.sha256
