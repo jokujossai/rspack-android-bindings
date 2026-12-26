@@ -38,7 +38,13 @@ pnpm add @rspack/core@2.3.7 github:jokujossai/rspack-android-bindings#v2.3.7
 
 The bindings version must match `@rspack/core`. On Android ARM64 the `postinstall` script downloads the binding from the matching GitHub release, verifies its checksum and copies it into `@rspack/binding` (npm and pnpm layouts are supported). On other platforms it does nothing.
 
-pnpm 10+ does not run dependency install scripts by default; allow it with `pnpm approve-builds` or add `@jokujossai/rspack-android-bindings` to `onlyBuiltDependencies` in `package.json`.
+Recent package managers block dependency install scripts (and npm 12 also git dependencies) by default:
+
+- **npm 12+**: add `allow-git=root` to the project's `.npmrc` and allow the script in `package.json`:
+  ```json
+  "allowScripts": { "github:jokujossai/rspack-android-bindings": true }
+  ```
+- **pnpm 10+**: run `pnpm approve-builds` after installing.
 
 ## Development
 
