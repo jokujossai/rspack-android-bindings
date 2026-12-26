@@ -26,11 +26,19 @@ The workflow triggers on:
 3. Clones the official Rspack repository at the specified version
 4. Configures the build for Android target
 5. Builds the native binding
-6. Uploads the resulting `rspack.android-arm64.node` as an artifact
+6. On `main`, creates a GitHub release `v<version>` with `rspack.android-arm64.node` and its `.sha256` as assets
 
 ## Usage
 
-After the workflow completes, download the `rspack-android-arm64-binding` artifact from the Actions tab. The artifact contains the compiled `rspack.android-arm64.node` binary.
+```sh
+npm install @rspack/core@2.3.7 github:jokujossai/rspack-android-bindings#v2.3.7
+# or
+pnpm add @rspack/core@2.3.7 github:jokujossai/rspack-android-bindings#v2.3.7
+```
+
+The bindings version must match `@rspack/core`. On Android ARM64 the `postinstall` script downloads the binding from the matching GitHub release, verifies its checksum and copies it into `@rspack/binding` (npm and pnpm layouts are supported). On other platforms it does nothing.
+
+pnpm 10+ does not run dependency install scripts by default; allow it with `pnpm approve-builds` or add `@jokujossai/rspack-android-bindings` to `onlyBuiltDependencies` in `package.json`.
 
 ## Development
 
@@ -42,7 +50,6 @@ To update the Rspack version:
 
 The GitHub Actions workflow handles all dependencies automatically:
 - Ubuntu latest
-- Node.js 18
 - Android NDK r25c
 - Rust stable toolchain
 - pnpm
