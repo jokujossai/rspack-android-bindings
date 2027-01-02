@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Force publish even if tag exists'
+        description: 'Force publish even if the release exists'
         required: false
         type: boolean
         default: false
@@ -210,17 +210,18 @@ jobs:
         VERSION=$(cat package.json | jq -r '.version')
         echo "version=$VERSION" >> $GITHUB_OUTPUT
 
-    - name: Check if tag exists
-      id: check_tag
+    - name: Check if the release exists
+      id: check_release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: v${{ steps.get_version.outputs.version }}
       run: |
-        if git ls-remote --exit-code --tags origin "refs/tags/v${{ steps.get_version.outputs.version }}" > /dev/null; then
-          echo "exists=true" >> $GITHUB_OUTPUT
-        else
-          echo "exists=false" >> $GITHUB_OUTPUT
-        fi
+        # Not the tag: a failed release can leave one behind
+        EXISTS=$(gh release list --limit 1000 --exclude-drafts --json tagName --jq "any(.[]; .tagName == \"$TAG\")")
+        echo "exists=$EXISTS" >> $GITHUB_OUTPUT
 
     - name: Publish release
-      if: steps.check_tag.outputs.exists == 'false' || inputs.publish == true
+      if: steps.check_release.outputs.exists == 'false' || inputs.publish == true
       env:
         GH_TOKEN: ${{ github.token }}
         TAG: v${{ steps.get_version.outputs.version }}
@@ -229,10 +230,8 @@ jobs:
         sha256sum rspack.android-arm64.node > rspack.android-arm64.node.sha256
         cat rspack.android-arm64.node.sha256
 
-        # Forced republish: remove existing release and tag so the tag points at this commit
-        if [ "${{ steps.check_tag.outputs.exists }}" = "true" ]; then
-          gh release delete "$TAG" --yes --cleanup-tag || git push --delete origin "refs/tags/$TAG" || true
-        fi
+        # Remove an earlier release or a leftover tag so the tag points at this commit
+        gh release delete "$TAG" --yes --cleanup-tag || git push --delete origin "refs/tags/$TAG" || true
 
         # The tag is created on the current commit; the binary is only a release asset
         gh release create "$TAG" \
