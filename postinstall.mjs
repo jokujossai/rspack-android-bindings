@@ -16,6 +16,14 @@ if (process.platform !== 'android' || process.arch !== 'arm64') {
 }
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url));
+
+// Outside node_modules this is the package's own checkout: development, or
+// npm preparing a git dependency before installing it. Nothing to patch there.
+if (!packageDir.split(path.sep).includes('node_modules')) {
+    console.log('Skipping, not installed as a dependency.');
+    process.exit(0);
+}
+
 const { version } = readJson(path.join(packageDir, 'package.json'));
 const binaryFile = path.join(packageDir, BINARY_NAME);
 
